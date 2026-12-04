@@ -122,9 +122,7 @@ async function loadImages() {
     card.className = 'card';
 
     const cells = [];
-    if (img.aligned) cells.push(`<div class="img-cell"><span class="label">Aligned</span><img src="${img.aligned}"></div>`);
-    if (img.crop) cells.push(`<div class="img-cell"><span class="label">Raw Crop</span><img src="${img.crop}"></div>`);
-    if (img.detect) cells.push(`<div class="img-cell"><span class="label">Detection</span><img src="${img.detect}"></div>`);
+    if (img.aligned) cells.push(`<div class="img-cell"><img src="${img.aligned}"></div>`);
 
     card.innerHTML = `
       <div class="card-head">

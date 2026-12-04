@@ -27,7 +27,7 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 
-// Process a single image: align + raw crop
+// Process a single image: aligned output only
 app.post('/api/align', upload.single('image'), (req, res) => {
   if (!req.file) return res.json({ error: 'No file' });
   const name = req.file.filename;
@@ -38,38 +38,20 @@ app.post('/api/align', upload.single('image'), (req, res) => {
   const isHeic = /\.(heic|HEIC)$/i.test(ext) || req.file.mimetype === 'image/heic';
 
   const run = (actualInPath) => {
-    const alignedPath = path.join(TMP, base + '-aligned.png');
-    const cropPath = path.join(TMP, base + '-crop.png');
-    const detectPath = path.join(TMP, base + '-detect.png');
+    const outPath = path.join(TMP, base + '-aligned.png');
 
-    // Run aligned mode
-    exec(`python3 align_corner.py "${actualInPath}" -o "${alignedPath}" -v`, { cwd: ROOT, timeout: 120000 }, (err, stdout) => {
+    exec(`python3 align_corner.py "${actualInPath}" -o "${outPath}" -v`, { cwd: ROOT, timeout: 120000 }, (err, stdout) => {
+      // Clean up inputs
+      fs.unlink(inPath, () => {});
+      if (actualInPath !== inPath) fs.unlink(actualInPath, () => {});
+
       if (err) {
-        // Clean up
-        fs.unlink(inPath, () => {});
-        if (actualInPath !== inPath) fs.unlink(actualInPath, () => {});
         return res.json({ error: err.message, output: stdout });
       }
 
-      // Run raw crop mode
-      exec(`python3 align_corner.py "${actualInPath}" --crop -o "${cropPath}"`, { cwd: ROOT, timeout: 120000 }, (err2) => {
-        // Clean up inputs
-        fs.unlink(inPath, () => {});
-        if (actualInPath !== inPath) fs.unlink(actualInPath, () => {});
-
-        // Copy detection viz if it exists
-        const detectSrc = actualInPath + '-corner-detection.png';
-        if (fs.existsSync(detectSrc)) {
-          fs.copyFileSync(detectSrc, detectPath);
-          fs.unlink(detectSrc, () => {});
-        }
-
-        res.json({
-          output: stdout,
-          alignedUrl: `/img/${base}-aligned.png`,
-          cropUrl: `/img/${base}-crop.png`,
-          detectUrl: fs.existsSync(detectPath) ? `/img/${base}-detect.png` : null,
-        });
+      res.json({
+        output: stdout,
+        alignedUrl: `/img/${base}-aligned.png`,
       });
     });
   };
@@ -88,32 +70,25 @@ app.post('/api/align', upload.single('image'), (req, res) => {
 // List all processed images
 app.get('/api/images', (req, res) => {
   const files = fs.readdirSync(TMP)
-    .filter(f => f.endsWith('.png'))
+    .filter(f => f.endsWith('-aligned.png'))
     .sort((a, b) => {
       const sa = fs.statSync(path.join(TMP, a)).mtimeMs;
       const sb = fs.statSync(path.join(TMP, b)).mtimeMs;
       return sb - sa;
     });
 
-  const groups = {};
-  for (const f of files) {
-    const base = f.replace(/-(aligned|crop|detect)\.png$/, '');
-    if (!groups[base]) groups[base] = {};
-    if (f.endsWith('-aligned.png')) groups[base].aligned = `/img/${f}`;
-    if (f.endsWith('-crop.png')) groups[base].crop = `/img/${f}`;
-    if (f.endsWith('-detect.png')) groups[base].detect = `/img/${f}`;
-  }
+  const images = files.map(f => {
+    const base = f.replace(/-aligned\.png$/, '');
+    return { name: base, aligned: `/img/${f}` };
+  });
 
-  res.json(Object.entries(groups).map(([name, urls]) => ({ name, ...urls })));
+  res.json(images);
 });
 
-// Delete a processed image group
+// Delete a processed image
 app.delete('/api/images/:name', (req, res) => {
-  const name = req.params.name;
-  for (const suffix of ['-aligned.png', '-crop.png', '-detect.png']) {
-    const p = path.join(TMP, name + suffix);
-    if (fs.existsSync(p)) fs.unlinkSync(p);
-  }
+  const p = path.join(TMP, req.params.name + '-aligned.png');
+  if (fs.existsSync(p)) fs.unlinkSync(p);
   res.json({ ok: true });
 });
 
