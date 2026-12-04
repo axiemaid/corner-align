@@ -219,49 +219,77 @@ def crop_corner_raw(img_bgr, bbox, padding=0.3, pad_bottom=1.0, square=True):
 
 
 def align_to_reference(img_bgr, bbox, angle,
-                       target_corner_w=500, crop_size=900):
+                       pad_left=1.0, pad_bottom=1.0,
+                       pad_top=0.3, pad_right=0.3,
+                       target_corner_w=500):
     """
-    Transform image so the corner is centered, upright, and normalized.
+    Transform image so the corner is aligned with bbox-relative padding.
 
-    Corrects translation, scale, AND rotation. Produces a crop_size ×
-    crop_size square image where:
-    - Corner is positioned with extra space below to include the
-      physical card edge
-    - Corner is upright (rotation corrected to 0°)
-    - Corner width is target_corner_w pixels
+    Corrects translation, scale, AND rotation. Produces a square image
+    where padding is proportional to the matched bbox dimensions:
+
+    - Left:   pad_left × bbox width   (captures code + physical edge)
+    - Bottom: pad_bottom × bbox height (captures physical card edge)
+    - Top:    pad_top × bbox height
+    - Right:  pad_right × bbox width
+
+    Output is auto-squared (shorter dimension extended).
+    Corner width is normalized to target_corner_w pixels.
 
     Args:
         img_bgr: Source image (BGR, cv2 format)
         bbox: (x1, y1, x2, y2) from find_corner()
         angle: Rotation angle from find_corner() (degrees, positive = CCW)
-        target_corner_w: Target corner width in pixels (default 500)
-        crop_size: Output dimension (default 900) — square output
+        pad_left: Left padding as multiplier of bbox width (default 1.0)
+        pad_bottom: Bottom padding as multiplier of bbox height (default 1.0)
+        pad_top: Top padding as multiplier of bbox height (default 0.3)
+        pad_right: Right padding as multiplier of bbox width (default 0.3)
+        target_corner_w: Target bbox width in output pixels (default 500)
 
     Returns:
-        aligned: crop_size × crop_size BGR image
+        aligned: square BGR image
     """
     x1, y1, x2, y2 = bbox
-    cx = (x1 + x2) / 2.0
-    cy = (y1 + y2) / 2.0
-    kw = float(x2 - x1)
-    if kw < 1:
-        kw = 1.0
+    bw = float(x2 - x1)
+    bh = float(y2 - y1)
+    if bw < 1:
+        bw = 1.0
+    if bh < 1:
+        bh = 1.0
 
-    sf = target_corner_w / kw
+    # Scale factor: normalize bbox width to target_corner_w
+    sf = target_corner_w / bw
 
-    # Position corner in upper-center of frame, leaving more space below
-    # for the physical card edge
+    # Output dimensions in source-pixel space (before scaling)
+    out_w_src = bw * (pad_left + 1.0 + pad_right)
+    out_h_src = bh * (pad_top + 1.0 + pad_bottom)
+
+    # Square it: extend shorter dimension
+    if out_w_src > out_h_src:
+        # Wider — extend bottom
+        extra = (out_w_src - out_h_src) / bh
+        pad_bottom += extra
+        out_h_src = out_w_src
+    elif out_h_src > out_w_src:
+        # Taller — extend right
+        extra = (out_h_src - out_w_src) / bw
+        pad_right += extra
+        out_w_src = out_h_src
+
+    # Output pixel dimensions (square)
+    out_size = int(out_w_src * sf)
+
+    # Anchor: top-left corner of bbox in source coords
+    # After transform, bbox top-left goes to (pad_left * bw * sf, pad_top * bh * sf)
+    cx = x1
+    cy = y1
+
     M = cv2.getRotationMatrix2D((cx, cy), -angle, sf)
-    M[0, 2] += crop_size / 2.0 - cx
-    M[1, 2] += crop_size * 0.30 - cy  # corner at 30% from top, more space below
+    # Translate so bbox top-left lands at (pad_left*bw*sf, pad_top*bh*sf)
+    M[0, 2] += pad_left * bw * sf - cx
+    M[1, 2] += pad_top * bh * sf - cy
 
-    aligned = cv2.warpAffine(img_bgr, M, (crop_size, crop_size),
-                             flags=cv2.INTER_LINEAR,
-                             borderMode=cv2.BORDER_CONSTANT,
-                             borderValue=(0, 0, 0))
-    return aligned
-
-    aligned = cv2.warpAffine(img_bgr, M, (crop_w, crop_h),
+    aligned = cv2.warpAffine(img_bgr, M, (out_size, out_size),
                              flags=cv2.INTER_LINEAR,
                              borderMode=cv2.BORDER_CONSTANT,
                              borderValue=(0, 0, 0))
