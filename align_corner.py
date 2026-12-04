@@ -225,7 +225,7 @@ def crop_corner_raw(img_bgr, bbox, padding=0.3, pad_bottom=1.0, square=True):
 
 def align_to_reference(img_bgr, bbox, angle,
                        out_size=1200,
-                       anchor_x_frac=0.3, anchor_y_frac=0.75,
+                       anchor_x_frac=0.15, anchor_y_frac=0.60,
                        target_template_w=800):
     """
     Transform image so the art border corner (bbox center) is at a fixed
