@@ -164,55 +164,81 @@ def find_corner(img_bgr, templates_dir,
     return bbox, float(angle), float(scale), float(score), method
 
 
-def crop_corner_raw(img_bgr, bbox, padding=0.3):
+def crop_corner_raw(img_bgr, bbox, padding=0.3, pad_bottom=1.0, square=True):
     """
     Crop the corner region with padding — unprocessed.
 
     No alignment, no rotation correction, no color processing.
     Raw pixels only — for onchain storage or evidence capture.
 
+    The template matches on the inner art border corner, which sits
+    above the physical card corner. Extra bottom padding captures the
+    physical card edge.
+
     Args:
         img_bgr: Source image (BGR, cv2 format)
         bbox: (x1, y1, x2, y2) from find_corner()
-        padding: Multiplier of corner height for padding (default 0.3)
+        padding: Multiplier for top/left/right padding (default 0.3)
+        pad_bottom: Multiplier for bottom padding (default 1.0) —
+                    extra space to include physical card corner
+        square: If True, extend the shorter dimension to make a square crop
 
     Returns:
-        Raw unprocessed crop containing corner + surrounding card surface
+        Raw unprocessed square crop containing corner + physical card edge
     """
     x1, y1, x2, y2 = bbox
     h, w = img_bgr.shape[:2]
     corner_h = y2 - y1
     corner_w = x2 - x1
-    pad_y = int(corner_h * padding)
-    pad_x = int(corner_w * padding)
-    return img_bgr[max(0, y1 - pad_y):min(h, y2 + pad_y),
-                   max(0, x1 - pad_x):min(w, x2 + pad_x)]
+
+    pad_top = int(corner_h * padding)
+    pad_left = int(corner_w * padding)
+    pad_right = int(corner_w * padding)
+    pad_bottom_px = int(corner_h * pad_bottom)
+
+    # Calculate crop bounds
+    crop_x1 = max(0, x1 - pad_left)
+    crop_y1 = max(0, y1 - pad_top)
+    crop_x2 = min(w, x2 + pad_right)
+    crop_y2 = min(h, y2 + pad_bottom_px)
+
+    # Square it up — extend the shorter dimension
+    if square:
+        crop_w = crop_x2 - crop_x1
+        crop_h = crop_y2 - crop_y1
+        if crop_w > crop_h:
+            # Wider than tall — extend bottom
+            diff = crop_w - crop_h
+            crop_y2 = min(h, crop_y2 + diff)
+        elif crop_h > crop_w:
+            # Taller than wide — extend right
+            diff = crop_h - crop_w
+            crop_x2 = min(w, crop_x2 + diff)
+
+    return img_bgr[crop_y1:crop_y2, crop_x1:crop_x2]
 
 
 def align_to_reference(img_bgr, bbox, angle,
-                       target_corner_w=500, crop_w=900, crop_h=700):
+                       target_corner_w=500, crop_size=900):
     """
     Transform image so the corner is centered, upright, and normalized.
 
-    Corrects translation, scale, AND rotation. Produces a crop_w × crop_h
-    image where:
-    - Corner center is at (crop_w/2, crop_h/2)
+    Corrects translation, scale, AND rotation. Produces a crop_size ×
+    crop_size square image where:
+    - Corner is positioned with extra space below to include the
+      physical card edge
     - Corner is upright (rotation corrected to 0°)
     - Corner width is target_corner_w pixels
-
-    The crop is sized to include the physical card corner (bottom-left)
-    and surrounding border + code area with margin.
 
     Args:
         img_bgr: Source image (BGR, cv2 format)
         bbox: (x1, y1, x2, y2) from find_corner()
         angle: Rotation angle from find_corner() (degrees, positive = CCW)
         target_corner_w: Target corner width in pixels (default 500)
-        crop_w: Output width (default 900)
-        crop_h: Output height (default 700)
+        crop_size: Output dimension (default 900) — square output
 
     Returns:
-        aligned: crop_w × crop_h BGR image
+        aligned: crop_size × crop_size BGR image
     """
     x1, y1, x2, y2 = bbox
     cx = (x1 + x2) / 2.0
@@ -223,9 +249,17 @@ def align_to_reference(img_bgr, bbox, angle,
 
     sf = target_corner_w / kw
 
+    # Position corner in upper-center of frame, leaving more space below
+    # for the physical card edge
     M = cv2.getRotationMatrix2D((cx, cy), -angle, sf)
-    M[0, 2] += crop_w / 2.0 - cx
-    M[1, 2] += crop_h / 2.0 - cy
+    M[0, 2] += crop_size / 2.0 - cx
+    M[1, 2] += crop_size * 0.30 - cy  # corner at 30% from top, more space below
+
+    aligned = cv2.warpAffine(img_bgr, M, (crop_size, crop_size),
+                             flags=cv2.INTER_LINEAR,
+                             borderMode=cv2.BORDER_CONSTANT,
+                             borderValue=(0, 0, 0))
+    return aligned
 
     aligned = cv2.warpAffine(img_bgr, M, (crop_w, crop_h),
                              flags=cv2.INTER_LINEAR,

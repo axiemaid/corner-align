@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Corner Align</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #0e0e0e; color: #e0e0e0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; min-height: 100vh; }
+
+.header { padding: 24px 32px; border-bottom: 1px solid #222; display: flex; align-items: center; justify-content: space-between; }
+.header h1 { font-size: 20px; font-weight: 600; color: #fff; }
+.header h1 span { color: #888; font-weight: 400; }
+.header .count { font-size: 13px; color: #666; }
+
+.upload-bar { padding: 16px 32px; border-bottom: 1px solid #222; display: flex; gap: 12px; align-items: center; }
+.dropzone { flex: 1; border: 2px dashed #333; border-radius: 8px; padding: 20px; text-align: center; cursor: pointer; transition: border-color 0.2s; }
+.dropzone:hover, .dropzone.drag { border-color: #4a9eff; }
+.dropzone p { color: #666; font-size: 14px; }
+.dropzone.drag p { color: #4a9eff; }
+.dropzone input { display: none; }
+
+.gallery { padding: 24px 32px; display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 24px; }
+.card { background: #1a1a1a; border-radius: 10px; overflow: hidden; border: 1px solid #222; }
+.card-head { padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #222; }
+.card-head .name { font-size: 14px; font-weight: 500; color: #ccc; }
+.card-head .actions { display: flex; gap: 8px; }
+.card-head button { background: none; border: none; color: #666; cursor: pointer; font-size: 13px; padding: 4px 8px; border-radius: 4px; }
+.card-head button:hover { background: #222; color: #e0e0e0; }
+.card-head .delete:hover { color: #e55; }
+
+.card-body { display: flex; gap: 1px; background: #222; }
+.card-body .img-cell { flex: 1; position: relative; }
+.card-body .img-cell img { display: block; width: 100%; height: auto; }
+.card-body .img-cell .label { position: absolute; top: 4px; left: 4px; background: rgba(0,0,0,0.7); color: #aaa; font-size: 10px; padding: 2px 6px; border-radius: 3px; }
+
+.card-output { padding: 8px 16px; border-top: 1px solid #222; font-size: 11px; color: #888; font-family: 'SF Mono', monospace; white-space: pre-wrap; max-height: 80px; overflow-y: auto; }
+
+.empty { text-align: center; padding: 80px 32px; color: #444; }
+.empty p { font-size: 15px; }
+
+.spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid #333; border-top-color: #4a9eff; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.processing { padding: 16px 32px; color: #4a9eff; font-size: 13px; display: none; align-items: center; gap: 8px; }
+.processing.show { display: flex; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Corner Align <span>— trading card corner alignment</span></h1>
+  <div class="count" id="count"></div>
+</div>
+
+<div class="upload-bar">
+  <div class="dropzone" id="dropzone">
+    <p>Drop images here or click to upload</p>
+    <input type="file" id="fileinput" accept="image/*,.heic,.HEIC" multiple>
+  </div>
+</div>
+
+<div class="processing" id="processing">
+  <div class="spinner"></div>
+  <span id="procText">Processing...</span>
+</div>
+
+<div class="gallery" id="gallery"></div>
+<div class="empty" id="empty">
+  <p>No images processed yet. Drop some card corner photos above.</p>
+</div>
+
+<script>
+const dropzone = document.getElementById('dropzone');
+const fileinput = document.getElementById('fileinput');
+const gallery = document.getElementById('gallery');
+const empty = document.getElementById('empty');
+const count = document.getElementById('count');
+const processing = document.getElementById('processing');
+const procText = document.getElementById('procText');
+
+dropzone.addEventListener('click', () => fileinput.click());
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', e => { e.preventDefault(); dropzone.classList.remove('drag'); handleFiles(e.dataTransfer.files); });
+fileinput.addEventListener('change', () => handleFiles(fileinput.files));
+
+async function handleFiles(files) {
+  for (const file of files) {
+    processing.classList.add('show');
+    procText.textContent = `Processing ${file.name}...`;
+    const fd = new FormData();
+    fd.append('image', file);
+    try {
+      const res = await fetch('/api/align', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (data.error) {
+        alert(`Error: ${data.error}\n${data.output || ''}`);
+      }
+    } catch (e) {
+      alert(`Request failed: ${e.message}`);
+    }
+  }
+  processing.classList.remove('show');
+  fileinput.value = '';
+  loadImages();
+}
+
+async function loadImages() {
+  const res = await fetch('/api/images');
+  const images = await res.json();
+  gallery.innerHTML = '';
+  if (images.length === 0) {
+    empty.style.display = 'block';
+    count.textContent = '';
+    return;
+  }
+  empty.style.display = 'none';
+  count.textContent = `${images.length} image${images.length > 1 ? 's' : ''}`;
+
+  for (const img of images) {
+    const card = document.createElement('div');
+    card.className = 'card';
+
+    const cells = [];
+    if (img.aligned) cells.push(`<div class="img-cell"><span class="label">Aligned</span><img src="${img.aligned}"></div>`);
+    if (img.crop) cells.push(`<div class="img-cell"><span class="label">Raw Crop</span><img src="${img.crop}"></div>`);
+    if (img.detect) cells.push(`<div class="img-cell"><span class="label">Detection</span><img src="${img.detect}"></div>`);
+
+    card.innerHTML = `
+      <div class="card-head">
+        <span class="name">${img.name}</span>
+        <div class="actions">
+          <button onclick="window.open('${img.aligned || img.crop}', '_blank')">Open</button>
+          <button class="delete" data-name="${img.name}">Delete</button>
+        </div>
+      </div>
+      <div class="card-body">${cells.join('')}</div>
+    `;
+    gallery.appendChild(card);
+  }
+
+  // Wire delete buttons
+  gallery.querySelectorAll('.delete').forEach(btn => {
+    btn.onclick = async () => {
+      if (!confirm(`Delete ${btn.dataset.name}?`)) return;
+      await fetch(`/api/images/${encodeURIComponent(btn.dataset.name)}`, { method: 'DELETE' });
+      loadImages();
+    };
+  });
+}
+
+loadImages();
+</script>
+</body>
+</html>
