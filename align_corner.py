@@ -218,36 +218,34 @@ def crop_corner_raw(img_bgr, bbox, padding=0.3, pad_bottom=1.0, square=True):
     return img_bgr[crop_y1:crop_y2, crop_x1:crop_x2]
 
 
+# With centered templates, the border corner is at the template center.
+# So bbox center from the match = border corner. No offset needed.
+# This is the same principle as kanji-align: template centered on anchor.
+
+
 def align_to_reference(img_bgr, bbox, angle,
-                       pad_left=1.0, pad_bottom=1.0,
-                       pad_top=0.3, pad_right=0.3,
-                       target_corner_w=500):
+                       out_size=1200,
+                       anchor_x_frac=0.3, anchor_y_frac=0.75,
+                       target_template_w=800):
     """
-    Transform image so the corner is aligned with bbox-relative padding.
+    Transform image so the art border corner (bbox center) is at a fixed
+    position in a fixed-size square output.
 
-    Corrects translation, scale, AND rotation. Produces a square image
-    where padding is proportional to the matched bbox dimensions:
-
-    - Left:   pad_left × bbox width   (captures code + physical edge)
-    - Bottom: pad_bottom × bbox height (captures physical card edge)
-    - Top:    pad_top × bbox height
-    - Right:  pad_right × bbox width
-
-    Output is auto-squared (shorter dimension extended).
-    Corner width is normalized to target_corner_w pixels.
+    With centered templates, the bbox center IS the border corner —
+    same principle as kanji-align where the template center is the kanji.
 
     Args:
         img_bgr: Source image (BGR, cv2 format)
         bbox: (x1, y1, x2, y2) from find_corner()
         angle: Rotation angle from find_corner() (degrees, positive = CCW)
-        pad_left: Left padding as multiplier of bbox width (default 1.0)
-        pad_bottom: Bottom padding as multiplier of bbox height (default 1.0)
-        pad_top: Top padding as multiplier of bbox height (default 0.3)
-        pad_right: Right padding as multiplier of bbox width (default 0.3)
-        target_corner_w: Target bbox width in output pixels (default 500)
+        out_size: Output image dimension (default 1200 — square)
+        anchor_x_frac: Anchor X position in output as fraction (default 0.3)
+        anchor_y_frac: Anchor Y position in output as fraction (default 0.75)
+        target_template_w: Template width in output pixels (default 800)
+                          — normalizes scale so template is same size in output
 
     Returns:
-        aligned: square BGR image
+        aligned: out_size × out_size BGR image
     """
     x1, y1, x2, y2 = bbox
     bw = float(x2 - x1)
@@ -257,37 +255,21 @@ def align_to_reference(img_bgr, bbox, angle,
     if bh < 1:
         bh = 1.0
 
-    # Scale factor: normalize bbox width to target_corner_w
-    sf = target_corner_w / bw
+    # Anchor = bbox center = border corner (with centered templates)
+    anchor_x = (x1 + x2) / 2.0
+    anchor_y = (y1 + y2) / 2.0
 
-    # Output dimensions in source-pixel space (before scaling)
-    out_w_src = bw * (pad_left + 1.0 + pad_right)
-    out_h_src = bh * (pad_top + 1.0 + pad_bottom)
+    # Scale: normalize template to target_template_w in output
+    sf = target_template_w / bw
 
-    # Square it: extend shorter dimension
-    if out_w_src > out_h_src:
-        # Wider — extend bottom
-        extra = (out_w_src - out_h_src) / bh
-        pad_bottom += extra
-        out_h_src = out_w_src
-    elif out_h_src > out_w_src:
-        # Taller — extend right
-        extra = (out_h_src - out_w_src) / bw
-        pad_right += extra
-        out_w_src = out_h_src
+    # Build affine transform: rotate around anchor, scale, translate
+    M = cv2.getRotationMatrix2D((anchor_x, anchor_y), -angle, sf)
 
-    # Output pixel dimensions (square)
-    out_size = int(out_w_src * sf)
-
-    # Anchor: top-left corner of bbox in source coords
-    # After transform, bbox top-left goes to (pad_left * bw * sf, pad_top * bh * sf)
-    cx = x1
-    cy = y1
-
-    M = cv2.getRotationMatrix2D((cx, cy), -angle, sf)
-    # Translate so bbox top-left lands at (pad_left*bw*sf, pad_top*bh*sf)
-    M[0, 2] += pad_left * bw * sf - cx
-    M[1, 2] += pad_top * bh * sf - cy
+    # Place anchor at fixed position in output
+    out_anchor_x = out_size * anchor_x_frac
+    out_anchor_y = out_size * anchor_y_frac
+    M[0, 2] += out_anchor_x - anchor_x
+    M[1, 2] += out_anchor_y - anchor_y
 
     aligned = cv2.warpAffine(img_bgr, M, (out_size, out_size),
                              flags=cv2.INTER_LINEAR,
